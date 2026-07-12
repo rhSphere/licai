@@ -70,9 +70,27 @@ class LLMOverloaded(RuntimeError):
 _DEFAULT_BASE_URL = "https://api.anthropic.com"
 _DEFAULT_API_KEY_HEADER = "x-api-key"
 
+_PROVIDER_TO_FORMAT = {
+    "anthropic": _fmt.ANTHROPIC,
+    "claude": _fmt.ANTHROPIC,
+    "openai": _fmt.OPENAI_CHAT,
+    "openai_compatible": _fmt.OPENAI_CHAT,
+    "openai-compatible": _fmt.OPENAI_CHAT,
+    "kimi": _fmt.OPENAI_CHAT,
+    "moonshot": _fmt.OPENAI_CHAT,
+    "qwen": _fmt.OPENAI_CHAT,
+    "tongyi": _fmt.OPENAI_CHAT,
+    "dashscope": _fmt.OPENAI_CHAT,
+    "minimax": _fmt.OPENAI_CHAT,
+    "minimaxi": _fmt.OPENAI_CHAT,
+}
+
 # ── 运行时可变状态 ─────────────────────────────────────
 try:
-    _api_format: str = _fmt.normalize_format(os.environ.get("LLM_API_FORMAT"))
+    _env_fmt = os.environ.get("LLM_API_FORMAT") or _PROVIDER_TO_FORMAT.get(
+        (os.environ.get("LLM_PROVIDER") or "").strip().lower(), ""
+    )
+    _api_format: str = _fmt.normalize_format(_env_fmt)
 except ValueError:
     _api_format = _fmt.ANTHROPIC
 _base_url: str = os.environ.get("LLM_BASE_URL", "") or _DEFAULT_BASE_URL
@@ -80,6 +98,7 @@ _api_key: str = os.environ.get("LLM_API_KEY", "")
 _api_key_header: str = os.environ.get("LLM_API_KEY_HEADER", "") or _DEFAULT_API_KEY_HEADER
 _api_key_prefix: str = os.environ.get("LLM_API_KEY_PREFIX", "")
 _model_map: dict[str, str] = {}
+_extra_body: dict = {}
 _proxy_url: str = os.environ.get("LLM_PROXY", "")
 _config_lock = threading.Lock()
 
@@ -177,6 +196,12 @@ _RETRYABLE_EXC = (
     requests.exceptions.ContentDecodingError,
 )
 
+# Optional in-process throttle to avoid provider-side QPS 429 bursts when a page
+# loads multiple AI widgets at once. Set LLM_MIN_INTERVAL=0 to disable.
+_MIN_INTERVAL_S = float(os.environ.get("LLM_MIN_INTERVAL", "1.2"))
+_request_lock = threading.Lock()
+_last_request_at = 0.0
+
 
 # 逻辑别名默认映射: 用户没配自定义 model_map 时, smart/balanced/fast 兜底到真实
 # Anthropic 模型, 否则"fast"会原样发出去被 404(测试连接/默认调用都受影响)。
@@ -205,27 +230,42 @@ def get_model_map() -> dict[str, str]:
 
 # ── 公共配置 API ───────────────────────────────────────
 
+def _provider_to_api_format(provider: str | None) -> str:
+    p = (provider or "").strip().lower()
+    if p in _PROVIDER_TO_FORMAT:
+        return _PROVIDER_TO_FORMAT[p]
+    return _fmt.normalize_format(p)
+
+
 def configure_llm(
     base_url: str = "",
+    provider: str = "",
     api_key: str = "",
     api_key_header: str = "",
     api_key_prefix: str = "",
     proxy: str = "",
     model_map: dict[str, str] | None = None,
     api_format: str = "",
+    extra_body: dict | None = None,
 ):
     """运行时更新 LLM 配置 (从 DB 加载后调用)。
 
     环境变量优先级最高, 这里只设置 '没被 env var 覆盖' 的项。
     """
-    global _base_url, _api_key, _api_key_header, _api_key_prefix, _proxy_url, _model_map, _api_format
+    global _base_url, _api_key, _api_key_header, _api_key_prefix, _proxy_url, _model_map, _api_format, _extra_body
 
     with _config_lock:
-        if not os.environ.get("LLM_API_FORMAT") and api_format:
-            try:
-                _api_format = _fmt.normalize_format(api_format)
-            except ValueError as e:
-                logger.warning("%s, 保持 %s", e, _api_format)
+        if not os.environ.get("LLM_API_FORMAT"):
+            if api_format:
+                try:
+                    _api_format = _fmt.normalize_format(api_format)
+                except ValueError as e:
+                    logger.warning("%s, 保持 %s", e, _api_format)
+            elif provider and not os.environ.get("LLM_PROVIDER"):
+                try:
+                    _api_format = _provider_to_api_format(provider)
+                except ValueError as e:
+                    logger.warning("%s, 保持 %s", e, _api_format)
         if not os.environ.get("LLM_BASE_URL") and base_url:
             _base_url = base_url
         if not os.environ.get("LLM_API_KEY") and api_key:
@@ -239,12 +279,15 @@ def configure_llm(
             _apply_proxy()
         if not os.environ.get("LLM_MODEL_MAP") and model_map is not None:
             _model_map = model_map
+        if not os.environ.get("LLM_EXTRA_BODY") and extra_body is not None:
+            _extra_body = extra_body
 
 
 def get_llm_config() -> dict:
     """返回当前 LLM 配置 (脱敏, 用于 Settings API)."""
     return {
         "api_format": _api_format,
+        "provider": "openai_compatible" if _is_openai() else _api_format,
         "base_url": _base_url,
         "api_key": _mask_key(_api_key) if _api_key else "",
         "has_api_key": bool(_api_key),
@@ -252,6 +295,7 @@ def get_llm_config() -> dict:
         "api_key_prefix": _api_key_prefix,
         "proxy": _proxy_url,
         "model_map": _model_map,
+        "extra_body": _extra_body,
         "using_oauth_fallback": (_api_format == _fmt.ANTHROPIC and not _api_key
                                  and not os.environ.get("ANTHROPIC_API_KEY", "").strip()),
     }
@@ -492,6 +536,20 @@ def _compute_backoff(attempt: int, retry_after: str | None, overload: bool = Fal
     return round(base * random.uniform(0.75, 1.25), 2)
 
 
+def _throttle_before_request() -> None:
+    """Global in-process LLM throttle to reduce provider 429s."""
+    global _last_request_at
+    if _MIN_INTERVAL_S <= 0:
+        return
+    with _request_lock:
+        now = time.time()
+        wait = _MIN_INTERVAL_S - (now - _last_request_at)
+        if wait > 0:
+            time.sleep(wait)
+            now = time.time()
+        _last_request_at = now
+
+
 def _post_with_retry(headers: dict, payload: dict) -> requests.Response:
     """POST with proxy fallback + retry on transient failures.
 
@@ -519,11 +577,13 @@ def _post_with_retry(headers: dict, payload: dict) -> requests.Response:
 
     while True:
         try:
+            _throttle_before_request()
             resp = _llm_session.post(api_url, headers=headers, json=payload, timeout=_HTTP_TIMEOUT,
                                      stream=stream)
         except requests.exceptions.ProxyError:
             # Proxy unreachable, try direct session once per attempt
             try:
+                _throttle_before_request()
                 resp = _direct_session.post(api_url, headers=headers, json=payload, timeout=_HTTP_TIMEOUT,
                                             stream=stream)
             except _RETRYABLE_EXC as e:
@@ -739,6 +799,7 @@ def call_claude(
     system: str | None = None,
     model: str = "claude-sonnet-5",
     max_tokens: int = 2048,
+    response_format: str | None = None,
     _retried: bool = False,
 ) -> str:
     """Call LLM API (Anthropic-协议兼容). Returns text response.
@@ -757,13 +818,16 @@ def call_claude(
         except (cc_bridge.CCError, cc_bridge.CCApiError) as e:
             raise _cc_error(e) from e
     if _is_openai() or _is_codex():
-        data = call_claude_messages([{"role": "user", "content": user_prompt}], system, model, max_tokens)
+        data = call_claude_messages(
+            [{"role": "user", "content": user_prompt}], system, model, max_tokens,
+            response_format=response_format,
+        )
         text = "".join(p.get("text", "") for p in data.get("content", []) if p.get("type") == "text")
         if (not text and data.get("stop_reason") == "max_tokens"
                 and max_tokens < _NO_TEXT_RETRY_CAP and not _retried):
             bigger = min(max_tokens * 4, _NO_TEXT_RETRY_CAP)
             logger.warning("LLM 正文为空(预算 %d 被推理用完), 放大到 %d 重试", max_tokens, bigger)
-            return call_claude(user_prompt, system, model, bigger, _retried=True)
+            return call_claude(user_prompt, system, model, bigger, response_format=response_format, _retried=True)
         return text
 
     model = resolve_model(model)
@@ -804,7 +868,7 @@ def call_claude(
         thinking = ((data.get("usage") or {}).get("output_tokens_details") or {})
         logger.warning("LLM 正文为空(思考用了 %s tokens, 预算 %d), 放大到 %d 重试",
                        thinking.get("thinking_tokens"), max_tokens, bigger)
-        return call_claude(user_prompt, system, model, bigger, _retried=True)
+        return call_claude(user_prompt, system, model, bigger, response_format=response_format, _retried=True)
     return text
 
 
@@ -883,6 +947,7 @@ def call_claude_messages(
     thinking: bool = False,
     effort: str | None = None,
     on_text=None,
+    response_format: str | None = None,
 ) -> dict:
     """底层 Messages 调用, 支持完整 messages 历史 + tool-use。
 
@@ -914,7 +979,9 @@ def call_claude_messages(
     token, is_oauth = _resolve_auth()
     headers = _build_headers(token, is_oauth)
     if _is_openai():
-        return _call_openai(headers, messages, system, model, max_tokens, tools, on_text)
+        return _call_openai(
+            headers, messages, system, model, max_tokens, tools, on_text, response_format=response_format
+        )
     system_blocks = _build_system(system, is_oauth)
 
     payload = {
@@ -951,10 +1018,17 @@ def call_claude_messages(
     return data
 
 
-def _call_openai(headers, messages, system, model, max_tokens, tools, on_text) -> dict:
+def _call_openai(
+    headers, messages, system, model, max_tokens, tools, on_text, response_format: str | None = None
+) -> dict:
     streaming = on_text is not None
     build = _fmt.to_responses_request if _api_format == _fmt.OPENAI_RESPONSES else _fmt.to_chat_request
     payload = build(messages, system, model, max_tokens, tools, stream=streaming)
+    if _api_format == _fmt.OPENAI_CHAT:
+        if _extra_body:
+            payload.update(_extra_body)
+        if response_format == "json_object":
+            payload["response_format"] = {"type": "json_object"}
     resp = _post_with_retry(headers, payload)
     if not resp.ok:
         if resp.status_code == 401:

@@ -11,9 +11,11 @@ import services.llm_client as llm
 @pytest.fixture(autouse=True)
 def clear_module_state():
     """Reset module globals before each test."""
+    saved_min_interval = llm._MIN_INTERVAL_S
     saved_env = {
         "LLM_BASE_URL": os.environ.pop("LLM_BASE_URL", None),
         "LLM_API_FORMAT": os.environ.pop("LLM_API_FORMAT", None),
+        "LLM_PROVIDER": os.environ.pop("LLM_PROVIDER", None),
         "OPENAI_API_KEY": os.environ.pop("OPENAI_API_KEY", None),
         "LLM_API_KEY": os.environ.pop("LLM_API_KEY", None),
         "LLM_API_KEY_HEADER": os.environ.pop("LLM_API_KEY_HEADER", None),
@@ -29,10 +31,15 @@ def clear_module_state():
     llm._api_key_header = llm._DEFAULT_API_KEY_HEADER
     llm._api_key_prefix = ""
     llm._model_map = {}
+    llm._extra_body = {}
     llm._proxy_url = ""
     llm._cached_token = None
+    llm._MIN_INTERVAL_S = 0
+    llm._last_request_at = 0.0
     llm._apply_proxy()
     yield
+    llm._MIN_INTERVAL_S = saved_min_interval
+    llm._last_request_at = 0.0
     # Restore env
     for k, v in saved_env.items():
         if v is not None:
@@ -987,3 +994,32 @@ def test_message_breakpoint_uses_5m_system_keeps_1h():
     out = llm._cached_messages([{"role": "user", "content": "茅台怎么了"}])
     assert out[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
     assert llm._cached_system("s")[0]["cache_control"]["ttl"] == "1h"
+
+
+@mock.patch("time.sleep")
+def test_throttle_before_request_waits_when_enabled(mock_sleep):
+    llm._MIN_INTERVAL_S = 1.2
+    llm._last_request_at = 100.0
+    try:
+        with mock.patch("time.time", side_effect=[100.5, 101.7]):
+            llm._throttle_before_request()
+        assert mock_sleep.called
+        assert round(mock_sleep.call_args[0][0], 1) == 0.7
+    finally:
+        llm._MIN_INTERVAL_S = 0
+        llm._last_request_at = 0.0
+
+
+@mock.patch.object(llm._llm_session, "post")
+def test_call_claude_openai_chat_json_response_format(mock_post):
+    mock_resp = mock.MagicMock()
+    mock_resp.ok = True
+    mock_resp.json.return_value = {"choices": [{"message": {"content": '{"ok":true}'}}]}
+    mock_post.return_value = mock_resp
+    llm._api_format = "openai-chat"
+    llm._base_url = "https://api.moonshot.cn/v1"
+    llm._api_key = "sk-kimi"
+
+    assert llm.call_claude("json", model="kimi-k2.6", response_format="json_object") == '{"ok":true}'
+    payload = mock_post.call_args.kwargs["json"]
+    assert payload["response_format"] == {"type": "json_object"}

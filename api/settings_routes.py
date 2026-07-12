@@ -349,6 +349,7 @@ class LLMConfig(BaseModel):
     api_key_prefix: str = ""
     proxy: str = ""
     model_map: dict[str, str] = {}
+    extra_body: dict = {}
     update_api_key: bool = True  # True = apply api_key field; False = keep existing key
 
     @field_validator("api_format")
@@ -386,11 +387,19 @@ async def get_llm_config_api():
     db_api_key_prefix = await get_config("llm_api_key_prefix")
     db_proxy = await get_config("llm_proxy")
     db_model_map_raw = await get_config("llm_model_map")
+    db_extra_body_raw = await get_config("llm_extra_body")
     db_model_map = {}
     if db_model_map_raw:
         try:
             import json
             db_model_map = json.loads(db_model_map_raw)
+        except Exception:
+            pass
+    db_extra_body = {}
+    if db_extra_body_raw:
+        try:
+            import json
+            db_extra_body = json.loads(db_extra_body_raw)
         except Exception:
             pass
     resolved_db_format = db_api_format or (
@@ -407,12 +416,14 @@ async def get_llm_config_api():
         "api_key_prefix": config["api_key_prefix"],
         "proxy": config["proxy"],
         "model_map": config["model_map"],
+        "extra_body": config.get("extra_body", {}),
         "using_oauth_fallback": config["using_oauth_fallback"],
         "db_base_url": db_base_url or "",
         "db_api_key_header": db_api_key_header or "x-api-key",
         "db_api_key_prefix": db_api_key_prefix or "",
         "db_proxy": db_proxy or "",
         "db_model_map": db_model_map,
+        "db_extra_body": db_extra_body,
     }
 
 
@@ -438,6 +449,7 @@ async def save_llm_config_api(data: LLMConfig):
         await set_config("llm_model_map", json.dumps(data.model_map, ensure_ascii=False))
     else:
         await set_config("llm_model_map", "")
+    await set_config("llm_extra_body", json.dumps(data.extra_body, ensure_ascii=False) if data.extra_body else "")
 
     llm_client.configure_llm(
         api_format=api_format,
@@ -448,6 +460,7 @@ async def save_llm_config_api(data: LLMConfig):
         api_key_prefix=data.api_key_prefix,
         proxy=data.proxy,
         model_map=data.model_map or None,
+        extra_body=data.extra_body,
     )
     return {"message": "保存成功"}
 

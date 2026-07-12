@@ -7,6 +7,7 @@ import Dashboard from './components/Dashboard'
 import RiskBanner from './components/RiskBanner'
 import StaleBundleNotice from './components/StaleBundleNotice'
 import UnifiedPortfolio from './components/UnifiedPortfolio'
+import BulkTradeImport from './components/BulkTradeImport'
 import Rankings from './components/Rankings'
 import StockAsk from './components/StockAsk'
 import MemoryPage from './components/memory/MemoryPage'
@@ -198,6 +199,7 @@ export default function App() {
           onAdd={handleHoldingChange}
           dataVersion={dataVersion}
         />
+        <BulkTradeImport onDone={handleHoldingChange} />
       </div>
     ),
 

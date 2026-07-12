@@ -142,10 +142,26 @@ def _parse_model_map(raw: str | None) -> dict[str, str]:
     return {}
 
 
+def _parse_extra_body(raw: str | None) -> dict:
+    """Parse arbitrary OpenAI-compatible provider extension JSON."""
+    if not raw or not raw.strip():
+        return {}
+    try:
+        d = json.loads(raw)
+        return d if isinstance(d, dict) else {}
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("extra_body: invalid JSON, ignoring: %s", raw[:100])
+        return {}
+
+
 # Apply env var model map immediately
 _env_map = os.environ.get("LLM_MODEL_MAP", "")
 if _env_map:
     _model_map = _parse_model_map(_env_map)
+
+_env_extra_body = os.environ.get("LLM_EXTRA_BODY", "")
+if _env_extra_body:
+    _extra_body = _parse_extra_body(_env_extra_body)
 
 
 # ── 重试配置 ──────────────────────────────────────────

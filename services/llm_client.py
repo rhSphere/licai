@@ -244,6 +244,22 @@ def get_model_map() -> dict[str, str]:
     return dict(_model_map)
 
 
+def _apply_openai_extra_body(payload: dict) -> dict:
+    """Merge provider-specific OpenAI-compatible extension fields.
+
+    MiniMax's OpenAI-compatible endpoint documents max_completion_tokens and
+    thinking instead of max_tokens/reasoning_split, so adapt when the MiniMax
+    base URL or thinking extension is configured.
+    """
+    if _extra_body:
+        payload.update(_extra_body)
+    base = (_base_url or "").lower()
+    if "minimax" in base or "minimaxi" in base or "thinking" in payload:
+        if "max_tokens" in payload and "max_completion_tokens" not in payload:
+            payload["max_completion_tokens"] = payload.pop("max_tokens")
+    return payload
+
+
 # ── 公共配置 API ───────────────────────────────────────
 
 def _provider_to_api_format(provider: str | None) -> str:
@@ -647,6 +663,77 @@ def _post_with_retry(headers: dict, payload: dict) -> requests.Response:
         return resp
 
 
+def post_once_for_briefing(headers: dict, payload: dict) -> requests.Response:
+    """Single LLM POST for low-priority briefing jobs.
+
+    Briefing may fan out over many holdings. Retrying 429 for every card makes
+    provider throttling worse, so callers can use this no-retry path and fall
+    back to local summaries immediately.
+    """
+    api_url = _build_api_url()
+    _throttle_before_request()
+    try:
+        return _llm_session.post(api_url, headers=headers, json=payload, timeout=_HTTP_TIMEOUT)
+    except requests.exceptions.ProxyError:
+        _throttle_before_request()
+        return _direct_session.post(api_url, headers=headers, json=payload, timeout=_HTTP_TIMEOUT)
+
+
+def call_claude_once(
+    user_prompt: str,
+    system: str | None = None,
+    model: str = "claude-sonnet-5",
+    max_tokens: int = 2048,
+    response_format: str | None = None,
+) -> str:
+    """Single-attempt variant for batch/briefing jobs; no retry on 429."""
+    if _is_claude_code():
+        from services import cc_bridge
+        try:
+            return cc_bridge.call_text(user_prompt, system, resolve_model(model))
+        except (cc_bridge.CCError, cc_bridge.CCApiError) as e:
+            raise _cc_error(e) from e
+    if _is_codex():
+        data = _call_codex(
+            [{"role": "user", "content": user_prompt}], system, resolve_model(model), None, None, None
+        )
+        return "".join(p.get("text", "") for p in data.get("content", []) if p.get("type") == "text")
+
+    model = resolve_model(model)
+    token, is_oauth = _resolve_auth()
+    headers = _build_headers(token, is_oauth)
+    if _is_openai():
+        build = _fmt.to_responses_request if _api_format == _fmt.OPENAI_RESPONSES else _fmt.to_chat_request
+        payload = build([{"role": "user", "content": user_prompt}], system, model, max_tokens, None, stream=False)
+        if _api_format == _fmt.OPENAI_CHAT:
+            _apply_openai_extra_body(payload)
+            if response_format == "json_object":
+                payload["response_format"] = {"type": "json_object"}
+        resp = post_once_for_briefing(headers, payload)
+        if not resp.ok:
+            raise RuntimeError(f"LLM API error {resp.status_code}: {_safe_error_body(resp)}")
+        raw = resp.json()
+        data = _fmt.from_responses(raw) if _api_format == _fmt.OPENAI_RESPONSES else _fmt.from_chat(raw)
+        _record_usage(data, model)
+        return "".join(p.get("text", "") for p in data.get("content", []) if p.get("type") == "text")
+
+    system_blocks = _build_system(system, is_oauth)
+    payload = {
+        "model": model,
+        "max_tokens": max_tokens,
+        "messages": [{"role": "user", "content": user_prompt}],
+        "system": system_blocks,
+    }
+    resp = post_once_for_briefing(headers, payload)
+    resp = _retry_on_oauth_401(resp, token, is_oauth, system, headers, payload)
+    if not resp.ok:
+        raise RuntimeError(f"LLM API error {resp.status_code}: {_safe_error_body(resp)}")
+    data = resp.json()
+    _record_usage(data, model)
+    parts = data.get("content", [])
+    return "".join(p.get("text", "") for p in parts if p.get("type") == "text")
+
+
 def _safe_error_body(resp) -> str:
     """Return a truncated, key-sanitized version of the response body for error messages.
 
@@ -1041,8 +1128,7 @@ def _call_openai(
     build = _fmt.to_responses_request if _api_format == _fmt.OPENAI_RESPONSES else _fmt.to_chat_request
     payload = build(messages, system, model, max_tokens, tools, stream=streaming)
     if _api_format == _fmt.OPENAI_CHAT:
-        if _extra_body:
-            payload.update(_extra_body)
+        _apply_openai_extra_body(payload)
         if response_format == "json_object":
             payload["response_format"] = {"type": "json_object"}
     resp = _post_with_retry(headers, payload)

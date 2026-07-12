@@ -22,6 +22,7 @@ export function LLMConfigSection() {
   const [apiKeyPrefix, setApiKeyPrefix] = useState('')
   const [proxy, setProxy] = useState('')
   const [modelMap, setModelMap] = useState('')
+  const [extraBody, setExtraBody] = useState('')
   const [status, setStatus] = useState({ text: '', ok: null })
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -39,16 +40,64 @@ export function LLMConfigSection() {
       setApiKeyPrefix(d.db_api_key_prefix || '')
       setProxy(d.db_proxy || '')
       setModelMap(d.db_model_map && Object.keys(d.db_model_map).length ? JSON.stringify(d.db_model_map, null, 2) : '')
+      setExtraBody(d.db_extra_body && Object.keys(d.db_extra_body).length ? JSON.stringify(d.db_extra_body, null, 2) : '')
     }).catch(() => {})
   }, [])
+
+  const QUICK_PRESETS = [
+    {
+      label: 'Kimi / Moonshot',
+      apiFormat: 'openai-chat',
+      baseUrl: 'https://api.moonshot.cn/v1',
+      header: 'Authorization',
+      prefix: 'Bearer',
+      modelMap: { smart: 'kimi-k2.6', balanced: 'kimi-k2.6', fast: 'kimi-k2.6' },
+      extraBody: {},
+    },
+    {
+      label: '通义千问',
+      apiFormat: 'openai-chat',
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      header: 'Authorization',
+      prefix: 'Bearer',
+      modelMap: { smart: 'qwen3.7-plus', balanced: 'qwen3.7-plus', fast: 'qwen3.7-plus' },
+      extraBody: { enable_thinking: true },
+    },
+    {
+      label: 'MiniMax',
+      apiFormat: 'openai-chat',
+      baseUrl: 'https://api.minimaxi.com/v1',
+      header: 'Authorization',
+      prefix: 'Bearer',
+      modelMap: { smart: 'MiniMax-M3', balanced: 'MiniMax-M3', fast: 'MiniMax-M3' },
+      extraBody: { thinking: { type: 'adaptive' } },
+    },
+  ]
+
+  const applyQuickPreset = (p) => {
+    setApiFormat(p.apiFormat)
+    setBaseUrl(p.baseUrl)
+    setApiKeyHeader(p.header)
+    setApiKeyPrefix(p.prefix)
+    setModelMap(JSON.stringify(p.modelMap, null, 2))
+    setExtraBody(Object.keys(p.extraBody || {}).length ? JSON.stringify(p.extraBody, null, 2) : '')
+  }
 
   const handleSave = async () => {
     setSaving(true)
     try {
       let modelMapObj = {}
+      let extraBodyObj = {}
       if (modelMap.trim()) {
         try { modelMapObj = JSON.parse(modelMap) } catch {
           setStatus({ text: '模型映射 JSON 格式错误', ok: false })
+          setSaving(false)
+          return
+        }
+      }
+      if (extraBody.trim()) {
+        try { extraBodyObj = JSON.parse(extraBody) } catch {
+          setStatus({ text: '扩展请求参数 JSON 格式错误', ok: false })
           setSaving(false)
           return
         }
@@ -61,6 +110,7 @@ export function LLMConfigSection() {
         api_key_prefix: apiKeyPrefix.trim(),
         proxy: proxy.trim(),
         model_map: modelMapObj,
+        extra_body: extraBodyObj,
         update_api_key: apiKey.trim().length > 0,
       })
       setStatus({ text: '已保存', ok: true })
@@ -114,6 +164,15 @@ export function LLMConfigSection() {
             className="w-full bg-bg border border-border rounded px-3 py-1.5 text-[12px] text-text outline-none focus:border-accent">
             {FORMATS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
           </select>
+          <div className="flex items-center gap-1.5 flex-wrap mt-1">
+            <span className="text-[10px] text-text-muted">常用预设:</span>
+            {QUICK_PRESETS.map(p => (
+              <button key={p.label} type="button" onClick={() => applyQuickPreset(p)}
+                className="text-[10px] px-1.5 py-0.5 rounded border border-border text-text-dim hover:text-text hover:border-accent cursor-pointer">
+                {p.label}
+              </button>
+            ))}
+          </div>
           <p className="text-[10px] text-text-muted mt-0.5">
             {apiFormat === 'claude-code'
               ? '需要本机已安装并登录 Claude Code（终端里运行过一次 claude）。每段对话占用一个后台 Claude Code 进程，空闲 10 分钟后回收'
@@ -183,6 +242,18 @@ export function LLMConfigSection() {
             逻辑名 smart / balanced / fast → 实际模型名；也可直接映射完整模型名（如 "claude-opus-5-5": "gpt-5"），代码里写死的模型名会被改发到映射后的模型
           </p>
         </div>
+
+        {apiFormat === 'openai-chat' && (
+          <div>
+            <label className="text-[11px] text-text-muted">OpenAI-compatible 扩展请求参数（JSON，可选）</label>
+            <textarea rows={2}
+              className="w-full bg-bg border border-border rounded px-3 py-1.5 text-[12px] text-text font-mono outline-none focus:border-accent resize-none"
+              placeholder='{"enable_thinking": true}'
+              value={extraBody} onChange={e => setExtraBody(e.target.value)}
+            />
+            <p className="text-[10px] text-text-muted mt-0.5">千问深度思考示例: {`{"enable_thinking": true}`}；不需要可留空。</p>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center gap-3">

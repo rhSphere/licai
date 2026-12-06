@@ -29,6 +29,7 @@ export default function StockAsk({ page = false }) {
   const [sessions, setSessions] = useState([])      // 历史会话列表
   const [showHist, setShowHist] = useState(false)   // 历史抽屉开关
   const [copied, setCopied] = useState(false)
+  const [webAiReady, setWebAiReady] = useState(true)
   const [pendImgs, setPendImgs] = useState([])      // 待发送图片(data URL), 随下条问题一起发
   const fileRef = useRef(null)
   const sessionId = useRef(PAGE.sessionId)          // 当前会话 id(开跑时由后端分配)
@@ -41,6 +42,9 @@ export default function StockAsk({ page = false }) {
   const follow = useRef(true)   // 是否跟随滚到底; 用户往上拖就关掉, 拖回底部再开
 
   useEffect(() => {
+    fetchJSON('/api/settings/llm').then(d => {
+      if (d && typeof d.web_ai_ready === 'boolean') setWebAiReady(d.web_ai_ready)
+    }).catch(() => {})
     fetchJSON('/api/portfolio').then(d => {
       const hs = Array.isArray(d) ? d : (d.holdings || d.positions || [])
       // 只留当前在持(shares>0); 已清仓的票不该出现在"我的持仓"快捷入口
@@ -320,6 +324,17 @@ export default function StockAsk({ page = false }) {
           </button>
         </div>
       </div>
+
+      {!webAiReady && (
+        <div className="mb-3 rounded-lg border border-border bg-surface-3/60 px-3 py-2.5 text-[12px] text-text-dim leading-relaxed">
+          <div className="font-medium text-text-bright mb-0.5">当前为网页无 LLM 静音模式</div>
+          <div>
+            行情、持仓、穿透敞口、复盘与盯盘规则均正常运行。AI 投研建议直接在 Antigravity 或 Codex 中通过
+            <code className="mx-1 px-1 py-0.5 rounded bg-bg text-accent font-mono text-[11px]">licai</code>
+            MCP 提问；如需在网页内直接对话，请前往「设置 → LLM 配置」填入官方 API Key 或开启网页 AI。
+          </div>
+        </div>
+      )}
 
       {showHist && (
         <div className="mb-3 border border-border rounded-lg bg-surface-3/60 max-h-[42vh] overflow-y-auto">

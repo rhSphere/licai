@@ -103,6 +103,9 @@ class SessionMsg(BaseModel):
 @router.post("/stock")
 async def ask(data: AskIn):
     """自由问个股(为什么涨/跌、最近消息、跟持仓关系)。挂工具的 agent 自取数据后客观解读, 不给买卖建议。"""
+    from services import llm_client
+    if not llm_client.is_web_ai_ready():
+        raise HTTPException(400, "网页 AI 当前为静音模式（未配置 API Key）。请改用 Antigravity / Codex 中的 licai MCP，或在设置页配置官方 API Key 开启。")
     hist = [t.model_dump() for t in (data.history or [])]
     return await ask_stock(data.question, hist, data.images)
 
@@ -137,6 +140,9 @@ async def start_deep_dive(data: DeepIn):
     显式入口(用户点了才跑), 不挂成 agent 工具 —— 挂成工具的话模型会自己决定调, 5 次调用的
     开销就不受控了。
     """
+    from services import llm_client
+    if not llm_client.is_web_ai_ready():
+        raise HTTPException(400, "网页 AI 当前为静音模式。可在 Antigravity / Codex 中调用 licai MCP 的 get_deep_dive_pack 做四层多视角深挖，或在设置页启用网页 AI。")
     from services.multi_lens import stream as _lens_stream
     code = (data.code or "").strip()
     if not code:
@@ -156,6 +162,9 @@ async def start_run(data: RunIn):
 
     跟 /stock/stream 的区别就是"谁拿着执行权": 这条一开跑就归服务端, 前端切页/刷新/关页
     都不影响它跑完并落库; 问题在开跑那一刻就已经写进会话, 所以历史里马上能看到。"""
+    from services import llm_client
+    if not llm_client.is_web_ai_ready():
+        raise HTTPException(400, "网页 AI 当前为静音模式（未配置 API Key）。请改用 Antigravity / Codex 中的 licai MCP，或在设置页启用网页 AI。")
     hist = [t.model_dump() for t in (data.history or [])]
     imgs = data.images or []
     # 图片: 喂 agent 用原始 data URL, 落库用落盘后的 URL(DB 不存 base64)

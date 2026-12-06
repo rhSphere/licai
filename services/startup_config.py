@@ -23,6 +23,12 @@ async def apply_saved_config() -> None:
     llm_proxy = await get_config("llm_proxy")
     llm_model_map_raw = await get_config("llm_model_map")
     llm_extra_body_raw = await get_config("llm_extra_body")
+    llm_web_enabled_raw = (await get_config("llm_web_enabled") or "").strip().lower()
+    llm_web_enabled = (
+        True if llm_web_enabled_raw in ("1", "true", "on")
+        else False if llm_web_enabled_raw in ("0", "false", "off")
+        else None
+    )
     llm_model_map = None
     llm_extra_body = None
     if llm_model_map_raw:
@@ -50,6 +56,8 @@ async def apply_saved_config() -> None:
         proxy=llm_proxy or "",
         model_map=llm_model_map,
         extra_body=llm_extra_body,
+        web_ai_enabled=llm_web_enabled,
+        update_web_ai_enabled=True,
     )
 
     # 本地代理(OKX/外发统一): env CRYPTO_PROXY > DB network_proxy > 自动探测。

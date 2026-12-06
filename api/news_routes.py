@@ -636,6 +636,8 @@ async def news_digest(force: bool = False, max_items: int = 80):
 
     # 3) 调 LLM
     from services import llm_client
+    if not llm_client.is_web_ai_ready():
+        return {"summary": "", "highlights": [], "generated_at": "", "model": "", "disabled": True, "input_count": len(all_items)}
     import json as _json
     try:
         raw = await asyncio.to_thread(
@@ -825,6 +827,8 @@ async def daily_review(force: bool = False):
     )
 
     from services import llm_client
+    if not llm_client.is_web_ai_ready():
+        return {"summary": "", "holdings": [], "sectors": [], "global": [], "tomorrow": [], "disabled": True, "cached": False}
     import json as _json
     try:
         raw = await asyncio.to_thread(
@@ -1104,6 +1108,8 @@ async def interpret_news(data: InterpretIn):
     key = hashlib.sha1(f"{data.title}|{content}|{data.code or ''}|{data.url or ''}".encode("utf-8")).hexdigest()
     if key in _INTERPRET_CACHE:
         return {**_INTERPRET_CACHE[key], "cached": True}
+    if not _llm.is_web_ai_ready():
+        return {"what": "", "why": "", "relation": "", "body": body_excerpt, "disabled": True, "cached": False}
     hold_desc = await _all_holdings_desc()
     rel = f"[{data.code}{('-'+data.name) if data.name else ''}] " if data.code else ""
     user_prompt = (

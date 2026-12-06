@@ -1331,6 +1331,8 @@ async def sentiment_ai(force: bool = False):
         "\"holdings_note\":\"我持仓板块在今日情绪/热点里的位置(客观)\"}。只输出 JSON。"
     )
     user_prompt = f"{held_line}\n\n{data_block}"
+    if not _llm.is_web_ai_ready():
+        return {"summary": "", "cycle": "", "points": [], "holdings_note": "", "disabled": True}
     try:
         raw = await asyncio.to_thread(_llm.call_claude, user_prompt, system_prompt, "smart", 1600)
     except Exception as e:

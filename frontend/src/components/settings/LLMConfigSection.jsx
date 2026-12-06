@@ -23,6 +23,8 @@ export function LLMConfigSection() {
   const [proxy, setProxy] = useState('')
   const [modelMap, setModelMap] = useState('')
   const [extraBody, setExtraBody] = useState('')
+  const [webAiMode, setWebAiMode] = useState('auto') // 'auto' | 'off' | 'on'
+  const [webAiReady, setWebAiReady] = useState(false)
   const [status, setStatus] = useState({ text: '', ok: null })
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -41,6 +43,8 @@ export function LLMConfigSection() {
       setProxy(d.db_proxy || '')
       setModelMap(d.db_model_map && Object.keys(d.db_model_map).length ? JSON.stringify(d.db_model_map, null, 2) : '')
       setExtraBody(d.db_extra_body && Object.keys(d.db_extra_body).length ? JSON.stringify(d.db_extra_body, null, 2) : '')
+      setWebAiMode(d.db_web_ai_enabled === true ? 'on' : d.db_web_ai_enabled === false ? 'off' : 'auto')
+      setWebAiReady(Boolean(d.web_ai_ready))
     }).catch(() => {})
   }, [])
 
@@ -112,7 +116,9 @@ export function LLMConfigSection() {
         model_map: modelMapObj,
         extra_body: extraBodyObj,
         update_api_key: apiKey.trim().length > 0,
+        web_ai_enabled: webAiMode === 'on' ? true : webAiMode === 'off' ? false : null,
       })
+      api.getLLMConfig().then(d => setWebAiReady(Boolean(d.web_ai_ready))).catch(() => {})
       setStatus({ text: '已保存', ok: true })
       if (apiKey.trim()) setDbHasKey(true)
       setApiKey('')
@@ -152,6 +158,26 @@ export function LLMConfigSection() {
       </p>
 
       <div className="grid grid-cols-1 gap-2 mb-2">
+        <div className="rounded-lg border border-border bg-bg/60 px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <div className="text-[11.5px] font-medium text-text-bright">
+              网页版 AI 状态：{webAiReady ? <span className="text-bull">已启用</span> : <span className="text-text-muted">静音模式（不报错、后台不空转）</span>}
+            </div>
+            <div className="text-[10px] text-text-muted mt-0.5">
+              使用 Antigravity / Codex 的 licai MCP 时可保持静音，网页仅作纯数据看板。
+            </div>
+          </div>
+          <select
+            value={webAiMode}
+            onChange={e => setWebAiMode(e.target.value)}
+            className="bg-surface-2 border border-border rounded px-2.5 py-1 text-[11.5px] text-text outline-none focus:border-accent"
+          >
+            <option value="auto">自动（有凭证时启用）</option>
+            <option value="off">强制静音（关闭网页 AI）</option>
+            <option value="on">强制开启（含本机 OAuth）</option>
+          </select>
+        </div>
+
         <div>
           <label className="text-[11px] text-text-muted">接口格式</label>
           <select value={apiFormat} aria-label="接口格式"

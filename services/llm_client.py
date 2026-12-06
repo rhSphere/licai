@@ -100,6 +100,13 @@ _api_key_prefix: str = os.environ.get("LLM_API_KEY_PREFIX", "")
 _model_map: dict[str, str] = {}
 _extra_body: dict = {}
 _proxy_url: str = os.environ.get("LLM_PROXY", "")
+_env_web_ai = os.environ.get("LICAI_WEB_AI", "").strip().lower()
+_web_ai_enabled: bool | None = (
+    True if _env_web_ai in ("1", "true", "yes", "on")
+    else False if _env_web_ai in ("0", "false", "no", "off")
+    else None
+)
+_web_ai_runtime_auto: bool = False  # startup_config 加载后才启用自动按凭证静音，避免干扰单测 monkeypatch
 _config_lock = threading.Lock()
 
 # ── HTTP sessions ──────────────────────────────────────
@@ -279,12 +286,14 @@ def configure_llm(
     model_map: dict[str, str] | None = None,
     api_format: str = "",
     extra_body: dict | None = None,
+    web_ai_enabled: bool | None = None,
+    update_web_ai_enabled: bool = False,
 ):
     """运行时更新 LLM 配置 (从 DB 加载后调用)。
 
     环境变量优先级最高, 这里只设置 '没被 env var 覆盖' 的项。
     """
-    global _base_url, _api_key, _api_key_header, _api_key_prefix, _proxy_url, _model_map, _api_format, _extra_body
+    global _base_url, _api_key, _api_key_header, _api_key_prefix, _proxy_url, _model_map, _api_format, _extra_body, _web_ai_enabled, _web_ai_runtime_auto
 
     with _config_lock:
         if not os.environ.get("LLM_API_FORMAT"):
@@ -313,10 +322,53 @@ def configure_llm(
             _model_map = model_map
         if not os.environ.get("LLM_EXTRA_BODY") and extra_body is not None:
             _extra_body = extra_body
+        if not os.environ.get("LICAI_WEB_AI") and (update_web_ai_enabled or web_ai_enabled is not None):
+            _web_ai_enabled = web_ai_enabled
+        if update_web_ai_enabled:
+            _web_ai_runtime_auto = True
+
+
+def is_configured() -> bool:
+    """非阻塞检查当前是否具备可用 LLM 凭证/本地客户端，用于决定是否静默跳过网页 AI。"""
+    if _is_claude_code():
+        try:
+            from services import cc_bridge
+            return cc_bridge.available()
+        except Exception:
+            return False
+    if _is_codex():
+        try:
+            from services import llm_codex
+            return llm_codex.available()
+        except Exception:
+            return False
+    if _is_openai():
+        return bool(_api_key or os.environ.get("OPENAI_API_KEY", "").strip())
+    if _api_key or _cached_token:
+        return True
+    env_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    return bool(env_key and "your-key" not in env_key)
+
+
+def is_web_ai_ready() -> bool:
+    """网页版与后台 AI 任务是否应执行 LLM 调用。
+
+    - web_ai_enabled=False: 显式静音模式（纯数据看板 + 外部 MCP 模式）
+    - web_ai_enabled=True:  显式开启（即使依赖本机 Keychain OAuth）
+    - web_ai_enabled=None:  服务启动配置加载后按 is_configured() 自动静音；直接单测调用默认放行
+    """
+    if _web_ai_enabled is False:
+        return False
+    if _web_ai_enabled is True:
+        return True
+    if _web_ai_runtime_auto:
+        return is_configured()
+    return True
 
 
 def get_llm_config() -> dict:
     """返回当前 LLM 配置 (脱敏, 用于 Settings API)."""
+    configured = is_configured()
     return {
         "api_format": _api_format,
         "provider": "openai_compatible" if _is_openai() else _api_format,
@@ -328,6 +380,9 @@ def get_llm_config() -> dict:
         "proxy": _proxy_url,
         "model_map": _model_map,
         "extra_body": _extra_body,
+        "is_configured": configured,
+        "web_ai_enabled": _web_ai_enabled,
+        "web_ai_ready": is_web_ai_ready(),
         "using_oauth_fallback": (_api_format == _fmt.ANTHROPIC and not _api_key
                                  and not os.environ.get("ANTHROPIC_API_KEY", "").strip()),
     }

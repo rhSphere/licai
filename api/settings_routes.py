@@ -358,6 +358,7 @@ class LLMConfig(BaseModel):
     model_map: dict[str, str] = {}
     extra_body: dict = {}
     update_api_key: bool = True  # True = apply api_key field; False = keep existing key
+    web_ai_enabled: Optional[bool] = None  # None=自动按凭证判断, False=静音模式, True=强制开启
 
     @field_validator("api_format")
     @classmethod
@@ -395,6 +396,12 @@ async def get_llm_config_api():
     db_proxy = await get_config("llm_proxy")
     db_model_map_raw = await get_config("llm_model_map")
     db_extra_body_raw = await get_config("llm_extra_body")
+    db_web_enabled_raw = (await get_config("llm_web_enabled") or "").strip().lower()
+    db_web_ai_enabled = (
+        True if db_web_enabled_raw in ("1", "true", "on")
+        else False if db_web_enabled_raw in ("0", "false", "off")
+        else None
+    )
     db_model_map = {}
     if db_model_map_raw:
         try:
@@ -424,6 +431,9 @@ async def get_llm_config_api():
         "proxy": config["proxy"],
         "model_map": config["model_map"],
         "extra_body": config.get("extra_body", {}),
+        "is_configured": config.get("is_configured", False),
+        "web_ai_enabled": config.get("web_ai_enabled"),
+        "web_ai_ready": config.get("web_ai_ready", False),
         "using_oauth_fallback": config["using_oauth_fallback"],
         "db_base_url": db_base_url or "",
         "db_api_key_header": db_api_key_header or "x-api-key",
@@ -431,6 +441,7 @@ async def get_llm_config_api():
         "db_proxy": db_proxy or "",
         "db_model_map": db_model_map,
         "db_extra_body": db_extra_body,
+        "db_web_ai_enabled": db_web_ai_enabled,
     }
 
 
@@ -457,6 +468,10 @@ async def save_llm_config_api(data: LLMConfig):
     else:
         await set_config("llm_model_map", "")
     await set_config("llm_extra_body", json.dumps(data.extra_body, ensure_ascii=False) if data.extra_body else "")
+    await set_config(
+        "llm_web_enabled",
+        "" if data.web_ai_enabled is None else ("1" if data.web_ai_enabled else "0"),
+    )
 
     llm_client.configure_llm(
         api_format=api_format,
@@ -468,6 +483,8 @@ async def save_llm_config_api(data: LLMConfig):
         proxy=data.proxy,
         model_map=data.model_map or None,
         extra_body=data.extra_body,
+        web_ai_enabled=data.web_ai_enabled,
+        update_web_ai_enabled=True,
     )
     return {"message": "保存成功"}
 

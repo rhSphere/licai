@@ -138,6 +138,9 @@ def _judge_sync(cands: list[dict], dug_today: list[dict]) -> dict[int, tuple[boo
 
 async def consider(findings: list[dict]) -> list[int]:
     """watcher 新记下的发现 → 两级过滤 → 派深挖。返回派出的发现 id。"""
+    from services import llm_client
+    if not llm_client.is_web_ai_ready():
+        return []
     keys = [f["key"] for f in findings if f.get("detector") in DIGGABLE]
     if not keys:
         return []
@@ -173,6 +176,9 @@ async def consider(findings: list[dict]) -> list[int]:
 def hidden(row: dict) -> bool:
     """QUIET 检测器的发现在读出补充之前不显示; 读不了(超上限 / 出错 / 服务重启中断)的照常显示标题, 免得漏掉。
     需留意(warn)的标题本身就是要告诉用户的事实(立案、减持、问询…), 不等也不藏, 读出的内容随后补上。"""
+    from services import llm_client
+    if not llm_client.is_web_ai_ready():
+        return False
     if row.get("detector") not in QUIET or row.get("level") == "warn":
         return False
     st = row.get("dig_status") or ""

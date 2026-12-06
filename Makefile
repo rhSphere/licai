@@ -7,7 +7,7 @@ PY := $(VENV)/bin/python
 FRONTEND_DIR := frontend
 
 .DEFAULT_GOAL := help
-.PHONY: help setup setup-backend setup-frontend dev dev-backend dev-frontend run build build-frontend verify-pages test lint clean demo demo-restore demo-peek check-config ensure-static
+.PHONY: help setup setup-backend setup-frontend dev dev-backend dev-frontend run build build-frontend verify-pages test lint clean demo demo-restore demo-peek check-config ensure-static mcp-install mcp-agy mcp-codex mcp-uninstall
 
 help:
 	@echo "licai development commands"
@@ -25,6 +25,10 @@ help:
 	@echo "  make demo           Replace portfolio.db with demo data, backing up existing DB"
 	@echo "  make demo-restore   Restore DB backed up by demo mode"
 	@echo "  make demo-peek      Create portfolio.demo.db without replacing portfolio.db"
+	@echo "  make mcp-install    Register local licai MCP server for detected clients (agy/codex/gemini)"
+	@echo "  make mcp-agy        Register local licai MCP server for Antigravity (agy)"
+	@echo "  make mcp-codex      Register local licai MCP server for Codex"
+	@echo "  make mcp-uninstall  Remove licai MCP server from detected clients"
 	@echo "  make clean          Remove local caches and build output"
 
 setup: setup-backend setup-frontend
@@ -117,6 +121,18 @@ demo-peek: check-config
 		exit 1; \
 	fi
 	$(PY) scripts/seed_demo.py --peek
+
+mcp-install:
+	$(PY) scripts/setup_mcp.py --target all
+
+mcp-agy:
+	$(PY) scripts/setup_mcp.py --target agy
+
+mcp-codex:
+	$(PY) scripts/setup_mcp.py --target codex
+
+mcp-uninstall:
+	$(PY) scripts/setup_mcp.py --target all --uninstall
 
 clean:
 	rm -rf .pytest_cache

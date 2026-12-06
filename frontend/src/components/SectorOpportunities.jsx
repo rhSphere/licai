@@ -317,6 +317,8 @@ export default function SectorOpportunities() {
                   <div className="rounded-lg border border-accent/20 bg-accent/5 p-2.5 space-y-1">
                     {!w || w.loading ? (
                       <div className="text-[11px] text-text-dim animate-pulse">解读生成中…</div>
+                    ) : w.disabled ? (
+                      <div className="text-[11px] text-text-muted">网页 AI 未启用（静音模式），可在 Antigravity / Codex 中通过 licai MCP 查询板块归因。</div>
                     ) : w.error ? (
                       <div className="flex items-center justify-between gap-2">
                         <div className="text-[11px] text-bear-bright">解读失败：{String(w.error).slice(0, 120)}</div>

@@ -163,6 +163,11 @@ async def briefing_loop():
             # Window: weekdays 8:55 ~ 9:10 CST, once per day
             if (cst_now.weekday() < 5 and 535 <= t <= 550
                     and today != _briefing_done_date):
+                from services import llm_client
+                if not llm_client.is_web_ai_ready():
+                    _briefing_done_date = today
+                    await asyncio.sleep(60)
+                    continue
                 logger.info("generating morning briefings for %s", today)
                 try:
                     results = await generate_all_briefings()
@@ -367,6 +372,11 @@ async def rule_mine_loop():
             today = cst_now.strftime("%Y-%m-%d")
             t = cst_now.hour * 60 + cst_now.minute
             if cst_now.weekday() == 0 and 560 <= t <= 600 and today != _rule_mine_date:
+                from services import llm_client
+                if not llm_client.is_web_ai_ready():
+                    _rule_mine_date = today
+                    await asyncio.sleep(600)
+                    continue
                 _rule_mine_date = today          # 先占位: 失败也不在同一窗口内反复重试
                 from services import rule_forge as rf
                 st = await rf.mine_new(max_drafts=3)
@@ -395,6 +405,11 @@ async def memory_dream_loop():
             today = cst_now.strftime("%Y-%m-%d")
             t = cst_now.hour * 60 + cst_now.minute
             if 1240 <= t <= 1320 and today != _memory_dream_date:
+                from services import llm_client
+                if not llm_client.is_web_ai_ready():
+                    _memory_dream_date = today
+                    await asyncio.sleep(600)
+                    continue
                 _memory_dream_date = today        # 先占位: 失败也不在同一窗口内反复重试
                 from services import memory_dream, stock_notes
                 st = await memory_dream.run()

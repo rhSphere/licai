@@ -24,7 +24,8 @@ export default function MarketAIInsights() {
   useEffect(() => { load(false) }, [])
 
   const hasAny = sentiment?.summary || sector?.summary
-  if (!loading && !err && !hasAny) return null
+  const allDisabled = Boolean(sentiment?.disabled && sector?.disabled)
+  if (allDisabled || (!loading && !err && !hasAny)) return null
 
   return (
     <section className="rounded-xl border border-accent/25 bg-accent/5 p-4 md:p-5">

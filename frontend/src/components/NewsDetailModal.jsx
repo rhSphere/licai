@@ -48,6 +48,8 @@ export default function NewsDetailModal({ item, onClose }) {
         <div className="rounded-lg border border-accent/20 bg-accent/5 p-3 space-y-1.5">
           {loading ? (
             <div className="text-[11.5px] text-text-dim animate-pulse">解读生成中…</div>
+          ) : interp?.disabled ? (
+            <div className="text-[11.5px] text-text-muted">网页 AI 未启用（静音模式）。下方仍展示原文，如需 AI 解读可在 Antigravity / Codex 中通过 licai MCP 提问。</div>
           ) : interp?.error ? (
             <div className="text-[11.5px] text-text-dim">解读暂不可用</div>
           ) : (

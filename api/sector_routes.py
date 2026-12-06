@@ -117,6 +117,8 @@ async def sector_trend_ai(days: int = 10, force: bool = False, custom: str = "")
         "\"holdings_note\":\"我持仓板块当前在矩阵中的强弱位置(客观)\"}。只输出 JSON。"
     )
     user_prompt = f"{held_line}\n\n{data_block}"
+    if not _llm.is_web_ai_ready():
+        return {"summary": "", "trends": [], "holdings_note": "", "disabled": True}
     try:
         raw = await asyncio.to_thread(_llm.call_claude, user_prompt, system_prompt, "smart", 1600)
     except Exception as e:
@@ -286,6 +288,8 @@ async def sector_why(data: WhyIn):
         + "\n\n近期全球财经快讯(标题):\n" + news_block
         + "\n\n请据此按要求输出 JSON。"
     )
+    if not _llm.is_web_ai_ready():
+        return {"why": "", "relation": "", "disabled": True, "cached": False}
     try:
         raw = await asyncio.to_thread(_llm.call_claude, user_prompt, _WHY_SYS, "balanced", 500, "json_object")
     except Exception:

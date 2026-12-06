@@ -409,16 +409,16 @@ async def generate_briefing_for_stock(stock_code: str, stock_name: str,
                                       sector_hint: str = "",
                                       skip_llm: bool = False) -> dict:
     """Build briefing for one stock/场内ETF. sector_hint: ETF 传主题词(半导体设备/通信…)当行业。"""
-    from services.llm_client import call_claude_once
+    from services.llm_client import call_claude_once, is_web_ai_ready
     inputs = await _briefing_inputs(
         stock_code=stock_code, stock_name=stock_name, current_price=current_price,
         cost_price=cost_price, shares=shares, sector_hint=sector_hint,
     )
-    if skip_llm:
+    if skip_llm or not is_web_ai_ready():
         return _briefing_payload_from_fallback(
             stock_code=stock_code, stock_name=stock_name, current_price=current_price,
             cost_price=cost_price, shares=shares, inputs=inputs,
-            reason="LLM 已跳过, 使用本地摘要",
+            reason="本地数据摘要（网页 AI 未启用）" if not is_web_ai_ready() else "LLM 已跳过, 使用本地摘要",
         )
 
     try:

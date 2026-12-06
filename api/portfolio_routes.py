@@ -1014,6 +1014,12 @@ async def trade_review_ai(period: str = "all", force: int = 0):
             system_prompt += ("附了【今日市场画像】时, 客观对照'他今天买/卖的方向 vs 今天市场在奖励的风格与主线板块'是否合拍"
                               "(如市场奖励赛道趋势他却追小盘妖股, 或他买的正好在今日主线上), 写进 market_fit 字段; 这是客观对照不是操作建议。")
         user_prompt = f"复盘我{label}的交易:\n\n{data_block}"
+        if not llm_client.is_web_ai_ready():
+            result = _local_period_review(period=period, label=label, ptrades=ptrades, nb=nb, ns=ns,
+                                          market_fit="", error="")
+            result["disabled"] = True
+            _ai_review_cache[ck] = (result, time.time())
+            return result
         try:
             parsed, raw = await _call_review_llm(llm_client, user_prompt, system_prompt, 1800)
         except Exception as e:
@@ -1274,6 +1280,11 @@ async def trade_review_ai(period: str = "all", force: int = 0):
     )
     user_prompt = f"以下是我的真实交易数据(已分'仍持有'和'已清仓'), 平衡复盘我的交易纪律, 别把我已经割掉的票当成还在死扛:\n\n{data_block}"
 
+    if not llm_client.is_web_ai_ready():
+        result = _local_all_review(review=review, journal=journal, data_block=data_block, error="")
+        result["disabled"] = True
+        _ai_review_cache[ck] = (result, time.time())
+        return result
     try:
         parsed, raw = await _call_review_llm(llm_client, user_prompt, system_prompt, 4096)
     except Exception as e:
